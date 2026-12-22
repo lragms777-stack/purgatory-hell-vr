@@ -1,0 +1,61 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Get Godot and headset plugin
+        run: |
+          V=4.4.1
+          R=https://github.com/godotengine/godot/releases/download/$V-stable
+          wget -q $R/Godot_v$V-stable_linux.x86_64.zip $R/Godot_v$V-stable_export_templates.tpz
+          unzip -q Godot_v$V-stable_linux.x86_64.zip && mv Godot_v$V-stable_linux.x86_64 godot
+          T=$HOME/.local/share/godot/export_templates/$V.stable
+          mkdir -p $T && unzip -qj Godot_v$V-stable_export_templates.tpz -d $T
+          unzip -q be_the_monster_game.zip
+          wget -q https://github.com/GodotVR/godot_openxr_vendors/releases/download/3.1.2-stable/godotopenxrvendorsaddon.zip
+          unzip -q godotopenxrvendorsaddon.zip -d vendors
+          cp -r vendors/asset/addons bethemonster/
+      - name: Settings
+        run: |
+          keytool -genkeypair -keystore $HOME/debug.keystore -alias androiddebugkey -storepass android -keypass android -keyalg RSA -validity 9999 -dname "CN=Debug"
+          mkdir -p $HOME/.config/godot
+          cat > $HOME/.config/godot/editor_settings-4.4.tres <<END
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          END
+          cat > bethemonster/export_presets.cfg <<END
+          [preset.0]
+          name="Quest"
+          platform="Android"
+          runnable=true
+          export_filter="all_resources"
+          export_path="../game.apk"
+          [preset.0.options]
+          gradle_build/use_gradle_build=true
+          architectures/arm64-v8a=true
+          architectures/armeabi-v7a=false
+          package/unique_name="com.bethemonster.game"
+          xr_features/xr_mode=1
+          xr_features/enable_meta_plugin=true
+          permissions/internet=true
+          permissions/access_network_state=true
+          permissions/access_wifi_state=true
+          permissions/change_wifi_multicast_state=true
+          END
+      - name: Export APK
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: /home/runner/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          ./godot --headless --path bethemonster --import || true
+          ./godot --headless --path bethemonster --install-android-build-template --export-debug Quest ../game.apk
+          test -f game.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: be-the-monster-apk, path: game.apk }
